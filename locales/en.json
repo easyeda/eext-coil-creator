@@ -12,7 +12,7 @@
 	"Turns:": "Turns:",
 	"Inner Radius:": "Inner radius:",
 	"Track Spacing:": "Spacing:",
-	"Track Width:": "Width:",
+	"Track Width:": "Track width:",
 	"Center X:": "Center X:",
 	"Center Y:": "Center Y:",
 	"Advanced": "Advanced",
@@ -34,5 +34,16 @@
 	"Q Factor:": "Q Factor:",
 	"Resonant Frequency:": "Resonant Freq:",
 	"Resonant Impedance:": "Resonant Impedance:",
-	"Generate": "Generate"
+	"Generate": "Generate",
+	"Delete Last Coil": "Delete last coil",
+	"Generating coil…": "Generating coil…",
+	"Coil generated.": "Coil generated.",
+	"Enter valid coil dimensions and a positive track width.": "Enter valid coil dimensions and a positive track width.",
+	"Open a PCB document first.": "Open a PCB document first.",
+	"Coil generation stopped. You can delete the segments already created on the original PCB.": "Coil generation stopped. You can delete the segments already created on the original PCB.",
+	"Could not generate the coil.": "Could not generate the coil.",
+	"This PCB has no recent coil to delete.": "This PCB has no recent coil to delete.",
+	"The active PCB changed. Switch back and try again.": "The active PCB changed. Switch back and try again.",
+	"Last coil deleted.": "Last coil deleted.",
+	"Could not delete the last coil. Try again.": "Could not delete the last coil. Try again."
 }

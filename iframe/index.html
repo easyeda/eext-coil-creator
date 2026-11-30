@@ -456,6 +456,30 @@
             width: 14px;
             height: 14px;
         }
+
+        .delete-coil-btn {
+            padding: 8px 12px;
+            border: 1px solid currentColor;
+            border-radius: 20px;
+            background: transparent;
+            color: var(--text);
+            font: inherit;
+            font-size: 12px;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .bottom-bar button:disabled {
+            opacity: 0.5;
+            cursor: wait;
+            transform: none;
+        }
+
+        .coil-status {
+            margin: 0 0 8px;
+            color: var(--text-muted);
+            font-size: 12px;
+        }
     </style>
 </head>
 <body>
@@ -463,7 +487,7 @@
         <div class="header">
             <img class="header-logo" src="/images/logo.png" alt="logo" onerror="this.style.display='none'" />
             <span class="header-title" id="headerTitle">线圈生成器</span>
-            <span class="header-version">v1.3.0</span>
+            <span class="header-version">v1.11.1</span>
         </div>
 
         <div class="section">
@@ -517,23 +541,23 @@
                 </div>
                 <div class="param-item">
                     <label id="innerRadiusLabel" for="innerRadius">内半径:</label>
-                    <input type="number" id="innerRadius" value="20" min="1" />
+                    <input type="number" id="innerRadius" value="20" min="0" step="any" />
                 </div>
                 <div class="param-item">
                     <label id="trackSpacingLabel" for="trackSpacing">轨道间距:</label>
-                    <input type="number" id="trackSpacing" value="20" min="1" />
+                    <input type="number" id="trackSpacing" value="20" min="0" step="any" />
                 </div>
                 <div class="param-item">
-                    <label id="trackWidthLabel" for="trackWidth">轨道宽度:</label>
-                    <input type="number" id="trackWidth" value="4" min="1" />
+                    <label id="trackWidthLabel" for="trackWidth">线圈线宽:</label>
+                    <input type="number" id="trackWidth" value="4" min="0" step="any" />
                 </div>
                 <div class="param-item">
                     <label id="centerXLabel" for="centerX">中心X:</label>
-                    <input type="number" id="centerX" value="0" />
+                    <input type="number" id="centerX" value="0" step="any" />
                 </div>
                 <div class="param-item">
                     <label id="centerYLabel" for="centerY">中心Y:</label>
-                    <input type="number" id="centerY" value="0" />
+                    <input type="number" id="centerY" value="0" step="any" />
                 </div>
             </div>
         </div>
@@ -623,6 +647,7 @@
             </div>
         </div>
 
+        <p class="coil-status" id="coilStatus" role="status" hidden></p>
         <div class="bottom-bar">
             <div class="lang-toggle">
                 <input value="1" id="color_mode" name="color_mode" type="checkbox" />
@@ -634,12 +659,13 @@
                 <label class="unit-option mil" for="unit_mode">mil</label>
                 <label class="unit-option mm" for="unit_mode">mm</label>
             </div>
-            <button class="generate-btn" id="generateButton">
+            <button class="generate-btn" id="generateButton" type="button">
                 <svg class="generate-icon" viewBox="0 0 16 16" fill="none">
                     <path d="M8 2 L8 10 M4 8 L8 12 L12 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
                 <span id="generateText">生成</span>
             </button>
+            <button class="delete-coil-btn" id="deleteCoilButton" type="button" data-i18n="Delete Last Coil">删除上次线圈</button>
         </div>
     </div>
 
@@ -665,14 +691,88 @@
         applyI18n();
 
         document.addEventListener('DOMContentLoaded', () => {
+            const mmPerMil = 0.0254;
+            const widthPreferenceKey = 'coil-creator:track-width-mil';
+            const lengthFields = ['innerRadius', 'trackSpacing', 'trackWidth', 'centerX', 'centerY']
+                .map(id => document.getElementById(id));
+            const widthInput = document.getElementById('trackWidth');
+            const generateButton = document.getElementById('generateButton');
+            const deleteButton = document.getElementById('deleteCoilButton');
+            const status = document.getElementById('coilStatus');
+            const recentCoilFallback = new Map();
             let currentUnit = 'mil';
             let advancedExpanded = false;
+            let busy = false;
+            let pendingCoil;
+
+            try {
+                const savedWidth = Number(localStorage.getItem(widthPreferenceKey));
+                if (Number.isFinite(savedWidth) && savedWidth > 0) widthInput.value = savedWidth;
+            } catch {
+                // The default width is available when storage is disabled.
+            }
 
             function switchUnit() {
-                currentUnit = currentUnit === 'mil' ? 'mm' : 'mil';
+                const useMillimeters = document.getElementById('unit_mode').checked;
+                const nextUnit = useMillimeters ? 'mm' : 'mil';
+                if (nextUnit === currentUnit) return;
+                const scale = useMillimeters ? mmPerMil : 1 / mmPerMil;
+                for (const field of lengthFields) {
+                    if (Number.isFinite(field.valueAsNumber)) {
+                        field.value = Number((field.valueAsNumber * scale).toPrecision(12));
+                    }
+                }
+                currentUnit = nextUnit;
                 updateLanguage();
                 outputParameters();
             }
+
+            function toMil(value) {
+                return currentUnit === 'mm' ? value / mmPerMil : value;
+            }
+
+            async function getCurrentBoardKey() {
+                const board = await edaObj?.dmt_SelectControl?.getCurrentDocumentInfo?.();
+                return board?.documentType === 3 && board.uuid
+                    ? `coil-creator:last-coil:${board.parentProjectUuid || ''}:${board.uuid}`
+                    : undefined;
+            }
+
+            function readLastCoil(boardKey) {
+                if (recentCoilFallback.has(boardKey)) return recentCoilFallback.get(boardKey);
+                try {
+                    const ids = JSON.parse(sessionStorage.getItem(boardKey));
+                    if (Array.isArray(ids)) return ids.filter(id => typeof id === 'string' && id);
+                } catch {
+                    // A missing or invalid saved record has no deletable line IDs.
+                }
+                return [];
+            }
+
+            function saveLastCoil(boardKey, ids) {
+                try {
+                    if (ids.length) sessionStorage.setItem(boardKey, JSON.stringify(ids));
+                    else sessionStorage.removeItem(boardKey);
+                    recentCoilFallback.delete(boardKey);
+                } catch {
+                    recentCoilFallback.set(boardKey, ids.slice());
+                }
+            }
+
+            function setBusy(value) {
+                busy = value;
+                generateButton.disabled = value;
+                deleteButton.disabled = value;
+            }
+
+            function showStatus(message) {
+                status.textContent = t(message);
+                status.hidden = false;
+            }
+
+            window.addEventListener('pagehide', () => {
+                if (pendingCoil?.ids.length) saveLastCoil(pendingCoil.boardKey, pendingCoil.ids);
+            });
 
             function getSelectedCoilType() {
                 const checked = document.querySelector('input[name="coilType"]:checked');
@@ -751,7 +851,7 @@
                 return 0;
             }
 
-            async function drawCoil(coilNum = 100, innerRadius = 10, trackSpacing = 4, trackWidth = 4, centerX = 0, centerY = 0) {
+            async function drawCoil(createLine, coilNum, innerRadius, trackSpacing, trackWidth, centerX, centerY) {
                 const safetyLimit = 1000000;
                 const angleStep = 0.1;
                 const radiusStep = (trackSpacing + trackWidth) / (2 * Math.PI);
@@ -780,24 +880,24 @@
                     i++;
                 }
                 for (let i = 1; i < Coils.length; i++) {
-                    await eda.pcb_PrimitiveLine.create('GND', 1, Coils[i - 1].x, Coils[i - 1].y, Coils[i].x, Coils[i].y, trackWidth, false);
+                    await createLine(Coils[i - 1].x, Coils[i - 1].y, Coils[i].x, Coils[i].y);
                 }
             }
 
-            async function drawSquareCoil(coilNum = 20, innerRadius = 10, trackSpacing = 10, trackWidth = 4, centerX = 0, centerY = 0) {
+            async function drawSquareCoil(createLine, coilNum, innerRadius, trackSpacing, trackWidth, centerX, centerY) {
                 let x1 = centerX;
                 let y1 = centerY;
                 let x2 = centerX;
                 let y2 = centerY;
 
                 x2 += innerRadius;
-                await eda.pcb_PrimitiveLine.create('GND', 1, x1, y1, x2, y2, trackWidth, false);
+                await createLine(x1, y1, x2, y2);
 
                 x1 = x2;
                 y1 = y2;
 
                 y2 += innerRadius;
-                await eda.pcb_PrimitiveLine.create('GND', 1, x1, y1, x2, y2, trackWidth, false);
+                await createLine(x1, y1, x2, y2);
                 x1 = x2;
                 y1 = y2;
 
@@ -805,28 +905,28 @@
                     let j = 0;
                     if (j == 0) {
                         x2 = x2 - (2 * innerRadius + 2 * (i - 1) * (trackSpacing + trackWidth));
-                        await eda.pcb_PrimitiveLine.create('GND', 1, x1, y1, x2, y2, trackWidth, false);
+                        await createLine(x1, y1, x2, y2);
                         x1 = x2;
                         y1 = y2;
                         j++;
                     }
                     if (j == 1) {
                         y2 = y2 - (2 * innerRadius + 2 * (i - 1) * (trackSpacing + trackWidth));
-                        await eda.pcb_PrimitiveLine.create('GND', 1, x1, y1, x2, y2, trackWidth, false);
+                        await createLine(x1, y1, x2, y2);
                         x1 = x2;
                         y1 = y2;
                         j++;
                     }
                     if (j == 2) {
                         x2 = x2 + (2 * innerRadius + (2 * i - 1) * (trackSpacing + trackWidth));
-                        await eda.pcb_PrimitiveLine.create('GND', 1, x1, y1, x2, y2, trackWidth, false);
+                        await createLine(x1, y1, x2, y2);
                         x1 = x2;
                         y1 = y2;
                         j++;
                     }
                     if (j == 3) {
                         y2 = y2 + (2 * innerRadius + (2 * i - 1) * (trackSpacing + trackWidth));
-                        await eda.pcb_PrimitiveLine.create('GND', 1, x1, y1, x2, y2, trackWidth, false);
+                        await createLine(x1, y1, x2, y2);
                         x1 = x2;
                         y1 = y2;
                         j++;
@@ -835,7 +935,7 @@
                 }
             }
 
-            async function drawHexagonCoil(coilNum = 10, innerRadius = 20, trackSpacing = 20, trackWidth = 4, centerX = 0, centerY = 0) {
+            async function drawHexagonCoil(createLine, coilNum, innerRadius, trackSpacing, trackWidth, centerX, centerY) {
                 const delta = (trackSpacing + trackWidth) / 6;
                 const L0 = innerRadius / 2;
                 const totalSegments = coilNum * 6;
@@ -850,7 +950,7 @@
                     const y2 = y + segmentLength * Math.sin(angleRad);
 
                     if (segmentLength > 0) {
-                        await eda.pcb_PrimitiveLine.create('GND', 1, x, y, x2, y2, trackWidth, false);
+                        await createLine(x, y, x2, y2);
                     }
 
                     x = x2;
@@ -858,7 +958,7 @@
                 }
             }
 
-            async function drawOctagonCoil(coilNum = 10, innerRadius = 20, trackSpacing = 20, trackWidth = 4, centerX = 0, centerY = 0) {
+            async function drawOctagonCoil(createLine, coilNum, innerRadius, trackSpacing, trackWidth, centerX, centerY) {
                 const delta = (trackSpacing + trackWidth) / 8;
                 const L0 = innerRadius / 2;
                 const totalSegments = coilNum * 8;
@@ -873,7 +973,7 @@
                     const y2 = y + segmentLength * Math.sin(angleRad);
 
                     if (segmentLength > 0) {
-                        await eda.pcb_PrimitiveLine.create('GND', 1, x, y, x2, y2, trackWidth, false);
+                        await createLine(x, y, x2, y2);
                     }
 
                     x = x2;
@@ -966,9 +1066,9 @@
                 document.getElementById('averageDiameterDisplay').textContent = avgDiameter.toLocaleString();
                 document.getElementById('coilFillRatioDisplay').textContent = fillRatio.toFixed(3);
 
-                var innerRadiusMil = currentUnit === 'mm' ? innerRadius / 0.0254 : innerRadius;
-                var trackWidthMil = currentUnit === 'mm' ? trackWidth / 0.0254 : trackWidth;
-                var trackSpacingMil = currentUnit === 'mm' ? trackSpacing / 0.0254 : trackSpacing;
+                var innerRadiusMil = toMil(innerRadius);
+                var trackWidthMil = toMil(trackWidth);
+                var trackSpacingMil = toMil(trackSpacing);
 
                 var coilLengthMil = calcCoilLength(coilType, coilNum, innerRadiusMil, trackSpacingMil, trackWidthMil);
                 var coilLengthDisplay = currentUnit === 'mm' ? coilLengthMil * 0.0254 : coilLengthMil;
@@ -1069,35 +1169,91 @@
                 }
             }
 
-            document.getElementById('generateButton').addEventListener('click', function () {
-                var coilNum = Number(document.getElementById('coilNum').value);
-                var innerRadius = Number(document.getElementById('innerRadius').value);
-                var trackSpacing = Number(document.getElementById('trackSpacing').value);
-                var trackWidth = Number(document.getElementById('trackWidth').value);
-                var centerX = Number(document.getElementById('centerX').value);
-                var centerY = Number(document.getElementById('centerY').value);
-                var coilType = getSelectedCoilType();
-
-                outputParameters();
-
-                if (currentUnit === 'mm') {
-                    innerRadius = innerRadius / 0.0254;
-                    trackSpacing = trackSpacing / 0.0254;
-                    trackWidth = trackWidth / 0.0254;
-                    centerX = centerX / 0.0254;
-                    centerY = centerY / 0.0254;
+            async function generateCoil() {
+                if (busy) return;
+                const coilNum = document.getElementById('coilNum').valueAsNumber;
+                const dimensions = lengthFields.map(field => toMil(Number(field.value)));
+                const [innerRadius, trackSpacing, trackWidth, centerX, centerY] = dimensions;
+                if (!Number.isSafeInteger(coilNum) || coilNum < 1 || !dimensions.every(Number.isFinite)
+                    || innerRadius <= 0 || trackSpacing < 0 || trackWidth <= 0) {
+                    showStatus('Enter valid coil dimensions and a positive track width.');
+                    return;
                 }
 
-                if (coilType === 'spiral') {
-                    drawCoil(coilNum, innerRadius, trackSpacing, trackWidth, centerX, centerY);
-                } else if (coilType === 'square') {
-                    drawSquareCoil(coilNum, innerRadius, trackSpacing, trackWidth, centerX, centerY);
-                } else if (coilType === 'hexagon') {
-                    drawHexagonCoil(coilNum, innerRadius, trackSpacing, trackWidth, centerX, centerY);
-                } else if (coilType === 'octagon') {
-                    drawOctagonCoil(coilNum, innerRadius, trackSpacing, trackWidth, centerX, centerY);
+                setBusy(true);
+                showStatus('Generating coil…');
+                try {
+                    const boardKey = await getCurrentBoardKey();
+                    if (!boardKey) {
+                        showStatus('Open a PCB document first.');
+                        return;
+                    }
+
+                    const ids = [];
+                    pendingCoil = { boardKey, ids };
+                    const createLine = async (startX, startY, endX, endY) => {
+                        if (await getCurrentBoardKey() !== boardKey) throw new Error('PCB document changed');
+                        const line = await edaObj.pcb_PrimitiveLine.create('GND', 1, startX, startY, endX, endY, trackWidth, false);
+                        const id = line?.getState_PrimitiveId();
+                        if (!id) throw new Error('No primitive ID returned when creating a coil segment');
+                        ids.push(id);
+                    };
+                    const draw = { spiral: drawCoil, square: drawSquareCoil, hexagon: drawHexagonCoil, octagon: drawOctagonCoil }[getSelectedCoilType()];
+                    await draw(createLine, coilNum, innerRadius, trackSpacing, trackWidth, centerX, centerY);
+                    try {
+                        localStorage.setItem(widthPreferenceKey, String(trackWidth));
+                    } catch {
+                        // The entered width still applies to this coil.
+                    }
+                    showStatus('Coil generated.');
+                } catch (error) {
+                    console.error('[Coil Creator] Failed to generate coil', error);
+                    showStatus(pendingCoil?.ids.length
+                        ? 'Coil generation stopped. You can delete the segments already created on the original PCB.'
+                        : 'Could not generate the coil.');
+                } finally {
+                    if (pendingCoil?.ids.length) saveLastCoil(pendingCoil.boardKey, pendingCoil.ids);
+                    pendingCoil = undefined;
+                    setBusy(false);
                 }
-            });
+            }
+
+            async function deleteLastCoil() {
+                if (busy) return;
+                setBusy(true);
+                try {
+                    const boardKey = await getCurrentBoardKey();
+                    if (!boardKey) {
+                        showStatus('Open a PCB document first.');
+                        return;
+                    }
+                    const ids = readLastCoil(boardKey);
+                    if (!ids.length) {
+                        showStatus('This PCB has no recent coil to delete.');
+                        return;
+                    }
+                    const savedIds = new Set(ids);
+                    const existingLines = await edaObj.pcb_PrimitiveLine.get(ids);
+                    const existingIds = existingLines.map(line => line?.getState_PrimitiveId()).filter(id => savedIds.has(id));
+                    if (await getCurrentBoardKey() !== boardKey) {
+                        showStatus('The active PCB changed. Switch back and try again.');
+                        return;
+                    }
+                    if (existingIds.length && !(await edaObj.pcb_PrimitiveLine.delete(existingIds))) {
+                        throw new Error('Could not delete all coil segments');
+                    }
+                    if (readLastCoil(boardKey)[0] === ids[0]) saveLastCoil(boardKey, []);
+                    showStatus(existingIds.length ? 'Last coil deleted.' : 'This PCB has no recent coil to delete.');
+                } catch (error) {
+                    console.error('[Coil Creator] Failed to delete coil', error);
+                    showStatus('Could not delete the last coil. Try again.');
+                } finally {
+                    setBusy(false);
+                }
+            }
+
+            generateButton.addEventListener('click', generateCoil);
+            deleteButton.addEventListener('click', deleteLastCoil);
 
             document.getElementById('unit_mode').addEventListener('change', switchUnit);
 

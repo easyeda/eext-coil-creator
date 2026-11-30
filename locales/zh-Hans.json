@@ -12,7 +12,7 @@
 	"Turns:": "圈数:",
 	"Inner Radius:": "内半径:",
 	"Track Spacing:": "轨道间距:",
-	"Track Width:": "轨道宽度:",
+	"Track Width:": "线圈线宽:",
 	"Center X:": "中心X:",
 	"Center Y:": "中心Y:",
 	"Advanced": "高级设置",
@@ -34,5 +34,16 @@
 	"Q Factor:": "Q值:",
 	"Resonant Frequency:": "谐振频率:",
 	"Resonant Impedance:": "谐振阻抗:",
-	"Generate": "生成"
+	"Generate": "生成",
+	"Delete Last Coil": "删除上次线圈",
+	"Generating coil…": "正在生成线圈…",
+	"Coil generated.": "线圈已生成。",
+	"Enter valid coil dimensions and a positive track width.": "请输入有效的线圈尺寸，线宽须大于零。",
+	"Open a PCB document first.": "请先打开 PCB 文档。",
+	"Coil generation stopped. You can delete the segments already created on the original PCB.": "生成已中断，可回到原 PCB 删除这次已生成的线段。",
+	"Could not generate the coil.": "线圈生成失败。",
+	"This PCB has no recent coil to delete.": "当前 PCB 没有可删除的最近生成线圈。",
+	"The active PCB changed. Switch back and try again.": "当前 PCB 已切换。请返回原 PCB 重试。",
+	"Last coil deleted.": "已删除上次生成的线圈。",
+	"Could not delete the last coil. Try again.": "未能删除上次生成的线圈，请重试。"
 }
